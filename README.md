@@ -4,6 +4,10 @@ SaveSync is a prototype for syncing RetroArch saves on the RG40XX V. It uses a s
 
 ## Build and configure
 
+Download the package for your firmware from [GitHub Releases](https://github.com/joseasousa/muos-import/releases). Extract the archive and follow the paths in step 2.
+
+GitHub Actions tests and packages each push and pull request. Pushing a release tag such as `v0.1.0` publishes both ARM64 packages and `SHA256SUMS`.
+
 1. Build the packages with Go 1.23 or later, a Linux ARM64 C compiler, and SDL2 development files for that target. On ARM64 Linux with `pkg-config`, the headers, and the development library installed, run `./package.sh`. To cross-compile, set `CC` to the ARM64 compiler and configure `PKG_CONFIG_SYSROOT_DIR` and `PKG_CONFIG_LIBDIR` so `pkg-config` can find SDL2 in the ARM64 sysroot. Use a sysroot compatible with both firmwares. The binary uses the SDL2 library provided by the firmware at runtime.
 2. Copy `dist/muos/MUOS/application/SaveSync` to `MUOS/application/` on the muOS storage. On the KNULLI storage, copy the `SaveSync` folder and `SaveSync.sh` from `dist/knulli/roms/ports/` to `roms/ports/`. Use a test SD2 card and create an empty file named `.savesync-card` at its root.
 3. Launch SaveSync from the firmware menu. Use the D-pad to navigate, **A** to confirm, and **B** to go back. On first launch, select the SD2 root, the ROM library, and the folders where RetroArch writes saves for the cores you use. SaveSync expects each save directly in the configured core folder, with the same base name as the ROM or ZIP file. Use Gambatte for GB and GBC, and mGBA for GBA. Select **Save configuration**, confirm with **Save**, and then select **Check configuration**. To change the settings later, select **Configure**.
