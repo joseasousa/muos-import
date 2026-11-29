@@ -25,24 +25,29 @@ jobs:
           go vet ./...
       - name: Compilar e empacotar para ARM64
         run: |
-          docker run --rm \
-            --mount "type=bind,source=$PWD,target=/workspace" \
-            --mount "type=bind,source=$(go env GOROOT),target=/opt/go,readonly" \
-            --workdir /workspace \
-            debian:bullseye-slim sh -eu -c '
-              dpkg --add-architecture arm64
-              # Use the Bullseye base archive for this disposable cross-toolchain.
-              printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /tmp/build-sources.list
-              apt-get -o Dir::Etc::sourcelist=/tmp/build-sources.list -o Dir::Etc::sourceparts=- update
-              DEBIAN_FRONTEND=noninteractive apt-get \
-                -o Dir::Etc::sourcelist=/tmp/build-sources.list -o Dir::Etc::sourceparts=- \
-                install -y --no-install-recommends \
-                ca-certificates gcc-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config libsdl2-dev:arm64
-              export PATH="/opt/go/bin:$PATH"
-              export CC=aarch64-linux-gnu-gcc
-              export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-              sh .github/scripts/package-release.sh
-            '
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring
+          build_root=$(mktemp -d)
+          sudo debootstrap --variant=minbase --include=ca-certificates \
+            bullseye "$build_root" https://deb.debian.org/debian
+          sudo mkdir -p "$build_root/opt/go" "$build_root/work"
+          sudo mount -t proc proc "$build_root/proc"
+          trap 'sudo umount "$build_root/opt/go" || true; sudo umount "$build_root/proc"' EXIT
+          sudo mount --bind "$(go env GOROOT)" "$build_root/opt/go"
+          sudo mount -o remount,bind,ro "$build_root/opt/go"
+          sudo cp -R -- ./*.go go.mod go.sum package.sh packaging .github "$build_root/work/"
+          sudo chroot "$build_root" sh -eu -c '
+            dpkg --add-architecture arm64
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              gcc-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config libsdl2-dev:arm64
+            export GOROOT=/opt/go PATH="/opt/go/bin:$PATH"
+            export CC=aarch64-linux-gnu-gcc
+            export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+            cd /work
+            sh .github/scripts/package-release.sh
+          '
+          sudo cp -R "$build_root/work/dist" .
       - uses: actions/upload-artifact@v4
         with:
           name: savesync-linux-arm64
