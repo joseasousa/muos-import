@@ -31,8 +31,12 @@ jobs:
             --workdir /workspace \
             debian:bullseye-slim sh -eu -c '
               dpkg --add-architecture arm64
-              apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              # Use the Bullseye base archive for this disposable cross-toolchain.
+              printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /tmp/build-sources.list
+              apt-get -o Dir::Etc::sourcelist=/tmp/build-sources.list -o Dir::Etc::sourceparts=- update
+              DEBIAN_FRONTEND=noninteractive apt-get \
+                -o Dir::Etc::sourcelist=/tmp/build-sources.list -o Dir::Etc::sourceparts=- \
+                install -y --no-install-recommends \
                 ca-certificates gcc-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config libsdl2-dev:arm64
               export PATH="/opt/go/bin:$PATH"
               export CC=aarch64-linux-gnu-gcc
