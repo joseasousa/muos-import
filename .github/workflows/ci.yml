@@ -29,7 +29,7 @@ jobs:
             --mount "type=bind,source=$PWD,target=/workspace" \
             --mount "type=bind,source=$(go env GOROOT),target=/opt/go,readonly" \
             --workdir /workspace \
-            debian:bullseye-slim sh -eu -c '
+            debian:bookworm-slim sh -eu -c '
               dpkg --add-architecture arm64
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
