@@ -165,12 +165,12 @@ func launchUI(path, side string) error {
 			closing = closing || event == C.UI_CLOSE
 			dirty = dirty || event == C.UI_REDRAW
 			select {
-			case err := <-h.job:
+			case result := <-h.job:
 				h.job = nil
 				if closing {
-					return err
+					return result.err
 				}
-				h.report(err, "Sync complete. See sync.log for details.", uiHome)
+				h.finishJob(result)
 				dirty = true
 			default:
 			}
@@ -349,18 +349,31 @@ func (c *uiCanvas) paint(h *handheld) {
 			c.text(c.body, pigment, uiMargin, 110+i*27, line)
 		}
 	} else {
-		c.text(c.small, uiMuted, uiMargin, 97, shorten(c.small, subtitle, screenWidth-2*uiMargin, h.screen == uiBrowse))
+		rowTop := 114
+		if h.screen == uiRestore {
+			lines := strings.SplitN(subtitle, "\n", 3)
+			width := screenWidth - 2*uiMargin
+			c.text(c.small, uiMuted, uiMargin, 97, shorten(c.small, lines[0], width, false))
+			c.text(c.small, uiMuted, uiMargin, 121, shorten(c.small, lines[1], width, true))
+			rowTop = 149
+			for _, line := range wrapUI(c.small, lines[2], width) {
+				c.text(c.small, uiMuted, uiMargin, rowTop, line)
+				rowTop += 24
+			}
+		} else {
+			c.text(c.small, uiMuted, uiMargin, 97, shorten(c.small, subtitle, screenWidth-2*uiMargin, h.screen == uiBrowse))
+		}
 		rowHeight := 53
 		if h.screen == uiBrowse {
 			rowHeight = 40
 		}
-		visible := 316 / rowHeight
+		visible := (430 - rowTop) / rowHeight
 		start := 0
 		if h.cursor >= visible {
 			start = h.cursor - visible + 1
 		}
 		for i, row := range rows[start:min(start+visible, len(rows))] {
-			y := 114 + i*rowHeight
+			y := rowTop + i*rowHeight
 			background, foreground := uiSurface, uiText
 			if start+i == h.cursor {
 				background, foreground = uiHighlight, uiAccent
@@ -383,6 +396,11 @@ func (c *uiCanvas) paint(h *handheld) {
 		controls = ""
 	case uiResult:
 		controls = "A / B  Back"
+	case uiHistory:
+		controls = "↑ ↓  Navigate       A  Select       B  Back"
+		if len(rows) == 0 {
+			controls = "B  Back"
+		}
 	}
 	c.text(c.small, uiMuted, uiMargin, 465, controls)
 }

@@ -19,8 +19,11 @@ import (
 
 type Config struct {
 	Card, Side, ROMs string
+	AutoDiscover     bool
 	// Core-specific roots, measured from effective RetroArch settings.
 	Cores map[string]Roots
+	// Optional ROM and save file mappings keyed by the same identifier as Cores.
+	Systems map[string]SystemProfile
 	// Set only after validating both installed builds on hardware.
 	StateProfile map[string]string
 	// Explicitly approved existing state payload hashes.
@@ -52,19 +55,10 @@ func digest(r io.Reader) (string, error) {
 	_, err := io.Copy(h, r)
 	return fmt.Sprintf("%x", h.Sum(nil)), err
 }
-func coreFor(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".gb", ".gbc":
-		return "Gambatte"
-	case ".gba":
-		return "mGBA"
-	}
-	return ""
-}
-func identify(path string) (Game, error) {
+func identify(path string, coreFor func(string) (string, error)) (Game, error) {
 	name := filepath.Base(path)
-	core := coreFor(name)
 	system := strings.ToLower(filepath.Ext(name))
+	var core string
 	var input io.ReadCloser
 	var err error
 	if system == ".zip" {
@@ -75,24 +69,33 @@ func identify(path string) (Game, error) {
 		defer z.Close()
 		var rom *zip.File
 		for _, f := range z.File {
-			if !f.Mode().IsRegular() || coreFor(f.Name) == "" {
+			if !f.Mode().IsRegular() {
+				continue
+			}
+			candidate, err := coreFor(f.Name)
+			if err != nil {
+				return Game{}, err
+			}
+			if candidate == "" {
 				continue
 			}
 			if rom != nil {
 				return Game{}, errors.New("ZIP contains more than one ROM")
 			}
 			rom = f
+			core = candidate
 		}
 		if rom == nil {
 			return Game{}, nil
 		}
-		core = coreFor(rom.Name)
 		system = strings.ToLower(filepath.Ext(rom.Name))
 		input, err = rom.Open()
-	} else if core != "" {
-		input, err = os.Open(path)
 	} else {
-		return Game{}, nil
+		core, err = coreFor(name)
+		if err != nil || core == "" {
+			return Game{}, err
+		}
+		input, err = os.Open(path)
 	}
 	if err != nil {
 		return Game{}, err
@@ -239,9 +242,13 @@ func (e *Entry) observe(side string, local Version) {
 }
 
 func paths(c Config) (map[string]string, error) {
-	result := map[string]string{}
+	if c.AutoDiscover {
+		result, report, err := discover(c, firmwareDiscovery(c))
+		fmt.Print(report.details())
+		return result, err
+	}
+	profiles := systemProfiles(c)
 	games := map[string][]Game{}
-	used := map[string]int{}
 	err := filepath.WalkDir(c.ROMs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -249,7 +256,9 @@ func paths(c Config) (map[string]string, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		g, err := identify(path)
+		g, err := identify(path, func(name string) (string, error) {
+			return matchCore(c.ROMs, path, name, profiles)
+		})
 		if err != nil {
 			fmt.Printf("Skipped %s (%v)\n", path, err)
 			return nil
@@ -263,6 +272,13 @@ func paths(c Config) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return explicitPaths(c, games), nil
+}
+
+func explicitPaths(c Config, games map[string][]Game) map[string]string {
+	profiles := systemProfiles(c)
+	result := map[string]string{}
+	used := map[string]int{}
 	for id, list := range games {
 		for _, g := range list {
 			roots, ok := c.Cores[g.Core]
@@ -276,7 +292,7 @@ func paths(c Config) (map[string]string, error) {
 				if kind.root == "" {
 					continue
 				}
-				exts := []string{".srm", ".sav", ".rtc"}
+				exts := saveExtensions(profiles[g.Core])
 				if kind.state {
 					profile := c.StateProfile[g.Core]
 					if profile == "" {
@@ -313,7 +329,7 @@ func paths(c Config) (map[string]string, error) {
 			fmt.Println("Skipped duplicate ROM", id)
 		}
 	}
-	return result, nil
+	return result
 }
 
 // Replaying the pending operation is safe only if the destination still holds
@@ -344,9 +360,34 @@ func replay(root string, p Pending, allowed map[string]string) error {
 	return atomic(p.Path, data)
 }
 
+func loadManifest(path string) (Manifest, error) {
+	m := Manifest{1, map[string]*Entry{}}
+	if err := readJSON(path, &m); err != nil && !os.IsNotExist(err) {
+		return Manifest{}, err
+	}
+	if m.Schema != 1 || m.Entries == nil {
+		return Manifest{}, errors.New("incompatible manifest")
+	}
+	return m, nil
+}
+
+func isStateKey(key string) bool {
+	return strings.Count(key, ":") >= 3
+}
+
 func run(c Config, action, key, hash string) error {
+	return runWithPaths(c, action, key, hash, paths)
+}
+
+func runWithPaths(c Config, action, key, hash string, resolve func(Config) (map[string]string, error)) error {
 	if action == "check" {
 		if err := validateConfig(c, true); err != nil {
+			return err
+		}
+		if c.AutoDiscover {
+			_, report, err := discover(c, firmwareDiscovery(c))
+			fmt.Print(report.details())
+			fmt.Println(report.summary())
 			return err
 		}
 		fmt.Println("Configuration is valid")
@@ -393,18 +434,15 @@ func run(c Config, action, key, hash string) error {
 			}
 		}
 	}
-	allowed, err := paths(c)
+	allowed, err := resolve(c)
 	if err != nil {
 		return err
 	}
 	manifestPath := filepath.Join(root, "manifest.json")
 	pendingPath := filepath.Join(root, "pending-"+c.Side+".json")
-	m := Manifest{1, map[string]*Entry{}}
-	if err = readJSON(manifestPath, &m); err != nil && !os.IsNotExist(err) {
+	m, err := loadManifest(manifestPath)
+	if err != nil {
 		return err
-	}
-	if m.Schema != 1 || m.Entries == nil {
-		return errors.New("incompatible manifest")
 	}
 	var pending Pending
 	if err = readJSON(pendingPath, &pending); err == nil {
@@ -443,7 +481,7 @@ func run(c Config, action, key, hash string) error {
 		}
 		e := m.Entries[k]
 		if e == nil {
-			if action != "restore" && !(strings.Contains(k, ":Gambatte.state") || strings.Contains(k, ":mGBA.state")) {
+			if action != "restore" && !isStateKey(k) {
 				if _, err := os.Stat(path); os.IsNotExist(err) {
 					continue
 				}
@@ -483,7 +521,7 @@ func run(c Config, action, key, hash string) error {
 			selected.Time = time.Now().Unix()
 			e.publish(selected)
 		} else {
-			if strings.Contains(k, ":Gambatte.state") || strings.Contains(k, ":mGBA.state") {
+			if isStateKey(k) {
 				if !observed && local.Hash != "" && local.Hash != e.Current.Hash && !c.ApprovedStates[local.Hash] {
 					e.Seen[c.Side] = local.Hash
 					fmt.Println("Skipped save state with unverified origin", path)
@@ -558,7 +596,7 @@ func main() {
 	if err == nil && *side != "" && c.Side != *side {
 		err = fmt.Errorf("Side: expected %q, got %q", *side, c.Side)
 	}
-	if err == nil && *side != "" && *action == "sync" {
+	if err == nil && *side != "" && (*action == "sync" || *action == "restore") {
 		err = validateConfig(c, true)
 	}
 	if err == nil && *action == "restore" && !*yes {

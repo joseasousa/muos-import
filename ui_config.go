@@ -48,6 +48,10 @@ func setConfigField(raw map[string]json.RawMessage, key string, value any) {
 func (e configEditor) save(path string) error {
 	setConfigField(e.raw, "Side", e.config.Side)
 	setConfigField(e.raw, "Card", e.config.Card)
+	if e.config.AutoDiscover {
+		setConfigField(e.raw, "AutoDiscover", true)
+		return saveJSON(path, e.raw)
+	}
 	setConfigField(e.raw, "ROMs", e.config.ROMs)
 	cores := map[string]json.RawMessage{}
 	for name, value := range e.raw {
@@ -61,7 +65,7 @@ func (e configEditor) save(path string) error {
 			}
 		}
 	}
-	for _, core := range supportedCores {
+	for _, core := range configurableCores(e.config) {
 		fields := map[string]json.RawMessage{}
 		if value, ok := cores[core]; ok {
 			if err := json.Unmarshal(value, &fields); err != nil {

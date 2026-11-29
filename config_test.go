@@ -107,20 +107,16 @@ func TestHandheldEditPreservesConfiguration(t *testing.T) {
 	}`, 100)
 	h := newHandheld(config, "muos")
 	h.activate()
-	h.field = 3
-	h.chooseFolder("/new")
-	h.cursor = len(h.fields())
-	h.activate()
-	h.cursor = 1
-	h.activate()
-	if h.screen != uiResult || !h.success {
-		t.Fatal(h.result)
+	card := t.TempDir()
+	h.chooseFolder(card)
+	if err := h.saveCard(); err != nil {
+		t.Fatal(err)
 	}
 	var cfg Config
 	if err := readJSON(config, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Cores["mGBA"] != (Roots{Saves: "/new", States: "/states"}) ||
+	if cfg.Card != card || !cfg.AutoDiscover || cfg.Cores["mGBA"] != (Roots{Saves: "/old", States: "/states"}) ||
 		cfg.Cores["Other"].Saves != "/other" || cfg.StateProfile["mGBA"] != "profile" ||
 		!cfg.ApprovedStates["hash"] || cfg.BuildFiles["/core"] != "hash" {
 		t.Fatalf("configuration lost data: %+v", cfg)
@@ -130,7 +126,7 @@ func TestHandheldEditPreservesConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw["Future"]), "9007199254740993") ||
-		!strings.Contains(string(raw["Cores"]), `"FutureKey": true`) {
+		!strings.Contains(string(raw["cores"]), `"FutureKey": true`) {
 		t.Fatal("editing dropped unknown fields")
 	}
 }

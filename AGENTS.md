@@ -25,3 +25,5 @@ Name tests `TestBehavior` and use `t.TempDir()` for ROMs, saves, and shared-card
 ## Commits and Pull Requests
 
 This checkout has no Git history to establish a commit convention. Use short, imperative subjects that describe the user-visible change. In pull requests, summarize the change, link any relevant issue, and list the checks you ran. Identify handheld checks that still need verification and include a screenshot for visible interface changes.
+
+@RTK.md
